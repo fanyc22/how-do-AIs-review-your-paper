@@ -1,0 +1,11 @@
+Structured AI review form
+
+The authoritative output contract is defined jointly by:
+
+- prompts/reviewer_v1/system.txt
+- schemas/reviewer_v1.schema.json
+
+The form records readability, novelty, evaluation methodology, overall merit,
+reviewer confidence, summary, strengths, weaknesses, author comments,
+questions, and PC comments. Smaller numeric ratings are stronger in the
+bundled reviewer_v1 prompt.

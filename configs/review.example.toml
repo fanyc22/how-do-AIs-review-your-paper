@@ -1,0 +1,81 @@
+# Paths are resolved relative to `project_root`. `project_root` is resolved
+# relative to this file, so ".." means the repository root.
+schema_version = 1
+project_root = ".."
+
+[experiment]
+id = "paper-review-example"
+variant_id = "paper-v1"
+
+[document]
+pdf = "/absolute/path/to/your/paper.pdf"
+# Leave hashes empty for the first local preflight. Copy the displayed values
+# here before an external API run.
+expected_pdf_sha256 = ""
+
+[extractor]
+program = "/usr/bin/pdftotext"
+args = ["-raw", "-enc", "UTF-8"]
+pdfinfo_program = "/usr/bin/pdfinfo"
+expected_text_sha256 = ""
+
+[prompt]
+system = "prompts/reviewer_v1/system.txt"
+user_template = "prompts/reviewer_v1/user.txt"
+manuscript_placeholder = "{{MANUSCRIPT_TEXT}}"
+review_template = "templates/review-form.txt"
+
+[validation]
+local_schema = "schemas/reviewer_v1.schema.json"
+gemini_provider_schema = "schemas/reviewer_v1.gemini.schema.json"
+
+[output]
+root = "runs/paper-review-example"
+existing_policy = "error"
+
+[execution]
+global_concurrency = 4
+fail_fast = false
+require_upload_acknowledgement = true
+
+[retry]
+generation_attempts = 3
+transport_attempts = 4
+http_statuses = [408, 429, 500, 502, 503, 504]
+initial_backoff_seconds = 1.0
+max_backoff_seconds = 30.0
+
+[timeouts]
+connect_seconds = 30.0
+read_seconds = 900.0
+
+[providers.deepseek]
+enabled = true
+adapter = "deepseek_chat_completions"
+api_url = "https://api.deepseek.com/chat/completions"
+model = "deepseek-v4-pro"
+api_key_file = "secrets/deepseek.key"
+replicates = 5
+concurrency = 2
+output_subdir = "deepseek"
+max_output_tokens = 32768
+
+[providers.deepseek.request]
+thinking = true
+reasoning_effort = "high"
+
+[providers.gemini]
+enabled = true
+adapter = "gemini_interactions"
+api_url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+model = "gemini-3.5-flash"
+api_key_file = "secrets/gemini.key"
+replicates = 5
+concurrency = 2
+output_subdir = "gemini"
+max_output_tokens = 32768
+
+[providers.gemini.request]
+thinking_level = "high"
+thinking_summaries = "none"
+store = false

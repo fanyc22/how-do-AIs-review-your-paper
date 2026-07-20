@@ -1,0 +1,105 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "submission_format",
+    "previously_reviewed",
+    "reviewer_expertise",
+    "reviewer_confidence",
+    "paper_summary",
+    "strengths",
+    "weaknesses",
+    "readability",
+    "novelty",
+    "evaluation_methodology",
+    "overall_merit",
+    "comments_for_authors",
+    "questions_for_authors",
+    "suggested_experts",
+    "llm_usage_attestation",
+    "comments_for_pc"
+  ],
+  "properties": {
+    "submission_format": {
+      "type": "integer",
+      "enum": [1, 2]
+    },
+    "previously_reviewed": {
+      "type": "integer",
+      "enum": [1]
+    },
+    "reviewer_expertise": {
+      "type": "integer",
+      "enum": [1]
+    },
+    "reviewer_confidence": {
+      "type": "integer",
+      "enum": [1, 2, 3]
+    },
+    "paper_summary": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 5,
+      "items": {
+        "type": "string"
+      }
+    },
+    "strengths": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "type": "string"
+      }
+    },
+    "weaknesses": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 3,
+      "items": {
+        "type": "string"
+      }
+    },
+    "readability": {
+      "type": "integer",
+      "enum": [1, 2, 3]
+    },
+    "novelty": {
+      "type": "integer",
+      "enum": [1, 2, 3, 4]
+    },
+    "evaluation_methodology": {
+      "type": "integer",
+      "enum": [1, 2, 3, 4]
+    },
+    "overall_merit": {
+      "type": "integer",
+      "enum": [1, 2, 3, 4, 5]
+    },
+    "comments_for_authors": {
+      "type": "string"
+    },
+    "questions_for_authors": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 5,
+      "items": {
+        "type": "string"
+      }
+    },
+    "suggested_experts": {
+      "type": "array",
+      "maxItems": 0,
+      "items": {
+        "type": "string"
+      }
+    },
+    "llm_usage_attestation": {
+      "type": "string",
+      "enum": ["NOT_APPLICABLE_SIMULATED_REVIEW"]
+    },
+    "comments_for_pc": {
+      "type": "string"
+    }
+  }
+}

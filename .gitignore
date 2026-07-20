@@ -1,0 +1,28 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.DS_Store
+
+# Credentials and local configuration
+secrets/
+*.key
+apikey.txt
+geminikey.txt
+configs/review.toml
+
+# Manuscripts and generated review artifacts
+paper/
+papers/
+runs/
+*.ai-review.lock
+*.pdf
+*.tex
+*.bib
+
+# Editor and test caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.vscode/
+.idea/
