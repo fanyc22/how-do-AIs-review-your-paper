@@ -28,6 +28,8 @@ paper validation, or estimates of acceptance probability.
 - Recursive removal of provider reasoning/thought fields and API-key redaction.
 - Run locks, conservative resume behavior, SHA-256 provenance, per-attempt
   artifacts, and JSON/CSV summaries.
+- Automatic conversion of valid review JSON into filled review forms, with
+  every `.txt` review collected in one directory.
 - Local fixture tests that never contact a real AI provider.
 
 ```text
@@ -37,7 +39,8 @@ compiled PDF
     -> frozen manuscript text
     -> bounded DeepSeek / Gemini scheduler
     -> strict schema validation
-    -> manifests + reviews + summary.json/.csv
+    -> manifests + review JSON + summary.json/.csv
+    -> filled review forms in reviews-txt/
 ```
 
 ## Requirements
@@ -89,16 +92,16 @@ python3 -m pip install -r requirements.txt
    python3 scripts/run_ai_reviews.py --config configs/review.toml validate
    ```
 
-5. Run the local-only preflight. It snapshots the PDF, extracts it once, and
-   prints the actual PDF and text SHA-256 values:
+5. Run the local-only preflight. It snapshots the PDF, extracts it once, prints
+   the actual PDF and text SHA-256 values, and atomically records both values in
+   the TOML configuration:
 
    ```bash
    python3 scripts/run_ai_reviews.py --config configs/review.toml preflight
    ```
 
-6. Copy those two hashes into `document.expected_pdf_sha256` and
-   `extractor.expected_text_sha256`, run preflight again, then explicitly start
-   the upload:
+6. Review the recorded `document.expected_pdf_sha256` and
+   `extractor.expected_text_sha256` values, then explicitly start the upload:
 
    ```bash
    python3 scripts/run_ai_reviews.py \
@@ -112,8 +115,18 @@ python3 -m pip install -r requirements.txt
    python3 scripts/run_ai_reviews.py --config configs/review.toml status
    ```
 
-Only `run` can contact a provider. `validate`, `preflight`, and `status` are
-local-only.
+8. A successful run creates the filled forms automatically. To regenerate
+   them from existing review JSON without calling a provider:
+
+   ```bash
+   python3 scripts/run_ai_reviews.py --config configs/review.toml export-text
+   ```
+
+   For an older run that froze a different reference template, pass the form
+   explicitly with `export-text --template review-template.txt`.
+
+Only `run` can contact a provider. `validate`, `preflight`, `status`, and
+`export-text` are local-only.
 
 ## Configuration
 
@@ -129,6 +142,7 @@ Important controls:
 | `document.pdf` | Compiled PDF to review |
 | `extractor.program` | Exact `pdftotext` executable |
 | `prompt.system` / `prompt.user_template` | Frozen reviewer prompt files |
+| `prompt.review_template` | Form used to render every valid review JSON as text |
 | `providers.*.api_url` | Full provider endpoint |
 | `providers.*.api_key_file` | Local key file; contents are never persisted |
 | `providers.*.replicates` | Number of independent reviews requested |
@@ -146,10 +160,12 @@ concrete example. Replace the prompt and schemas together if your venue,
 discipline, review form, or scoring scale differs. A prompt change defines a
 new experimental condition and should receive a new baseline.
 
-`prompt.review_template` is a provenance/reference artifact: the runner
-freezes and hashes it but does not append it to the API request. The actual
-reviewer behavior is controlled by `prompt.system`, `prompt.user_template`,
-and the validation schemas.
+`prompt.review_template` is frozen and hashed, then used locally to render each
+schema-valid JSON result as a filled review form. It is not appended to the API
+request; reviewer behavior is controlled by `prompt.system`,
+`prompt.user_template`, and the validation schemas. The bundled renderer
+expects the reviewer_v1 section headings and answer markers used by
+`review-template.txt`.
 
 ## Output layout
 
@@ -159,6 +175,9 @@ and the validation schemas.
   resolved-config.sanitized.json
   summary.json
   summary.csv
+  reviews-txt/
+    <provider>-<variant_id>-review-001.txt
+    <provider>-<variant_id>-review-002.txt
   inputs/
     manuscript.txt
     system.txt
@@ -180,8 +199,10 @@ and the validation schemas.
       ...
 ```
 
-The output contains the full extracted manuscript and complete reviews. Treat
-the entire directory as confidential even though credentials are excluded.
+All generated `.txt` reviews are collected directly under `reviews-txt/`;
+array-valued JSON fields are rendered as Markdown bullet lists. The output
+also contains the full extracted manuscript and complete reviews. Treat the
+entire directory as confidential even though credentials are excluded.
 
 ## Retry, concurrency, and resume semantics
 

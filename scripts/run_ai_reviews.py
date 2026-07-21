@@ -61,6 +61,29 @@ SCORE_FIELDS = (
     "reviewer_confidence",
 )
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+TEXT_REVIEWS_DIRNAME = "reviews-txt"
+REVIEW_TEMPLATE_SECTIONS = (
+    ("Is the paper violating the submission format?", "submission_format", "choice"),
+    ("Have You Previously Reviewed This Paper?", "previously_reviewed", "choice"),
+    ("Reviewer expertise", "reviewer_expertise", "choice"),
+    ("Reviewer Confidence", "reviewer_confidence", "choice"),
+    ("Paper summary", "paper_summary", "text"),
+    ("Strengths", "strengths", "text"),
+    ("Weaknesses", "weaknesses", "text"),
+    ("How easy is the paper easy to read and understand?", "readability", "choice"),
+    ("Novelty of Work", "novelty", "choice"),
+    ("Evaluation methodology", "evaluation_methodology", "choice"),
+    ("Pre-Rebuttal Overall merit", "overall_merit", "choice"),
+    ("Comments for authors", "comments_for_authors", "text"),
+    (
+        "Questions/Issues for the authors to address in the rebuttal/revision",
+        "questions_for_authors",
+        "text",
+    ),
+    ("Suggest expert(s) to review this paper", "suggested_experts", "text"),
+    ("LLM Usage Attestation", "llm_usage_attestation", "attestation"),
+    ("Comments for PC", "comments_for_pc", "text"),
+)
 
 
 class ConfigError(ValueError):
@@ -154,11 +177,124 @@ def atomic_write_text(path: Path, value: str) -> None:
     atomic_write_bytes(path, value.encode("utf-8"))
 
 
+def atomic_replace_config(path: Path, original: bytes, replacement: bytes) -> None:
+    try:
+        current = path.read_bytes()
+        mode = path.stat().st_mode & 0o7777
+    except OSError as exc:
+        raise ConfigError(f"cannot reread configuration before updating hashes: {exc}") from exc
+    if current != original:
+        raise ConfigError(
+            "configuration changed during preflight; refusing to overwrite concurrent edits"
+        )
+    temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}-{threading.get_ident()}")
+    try:
+        temporary.write_bytes(replacement)
+        os.chmod(temporary, mode)
+        if path.read_bytes() != original:
+            raise ConfigError(
+                "configuration changed during preflight; refusing to overwrite concurrent edits"
+            )
+        os.replace(temporary, path)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
 def write_json(path: Path, value: Any) -> None:
     atomic_write_text(
         path,
         json.dumps(value, ensure_ascii=False, indent=2, sort_keys=False) + "\n",
     )
+
+
+def review_template_sections(template: str) -> list[tuple[re.Match[str], int]]:
+    matches = list(re.finditer(r"(?m)^==\*== (?P<title>[^\r\n]+)\r?$", template))
+    expected = {title: kind for title, _field, kind in REVIEW_TEMPLATE_SECTIONS}
+    counts: dict[str, int] = {}
+    for match in matches:
+        title = match.group("title")
+        counts[title] = counts.get(title, 0) + 1
+
+    missing = [title for title in expected if counts.get(title, 0) == 0]
+    duplicated = [title for title in expected if counts.get(title, 0) > 1]
+    if missing:
+        raise ConfigError(
+            "prompt.review_template is missing reviewer_v1 section(s): "
+            + ", ".join(missing)
+        )
+    if duplicated:
+        raise ConfigError(
+            "prompt.review_template repeats reviewer_v1 section(s): "
+            + ", ".join(duplicated)
+        )
+
+    indexed = [
+        (match, matches[index + 1].start() if index + 1 < len(matches) else len(template))
+        for index, match in enumerate(matches)
+    ]
+    for match, end in indexed:
+        kind = expected.get(match.group("title"))
+        if kind not in {"choice", "attestation"}:
+            continue
+        marker = "(Your choice here)" if kind == "choice" else "(No entry)"
+        count = template[match.end():end].count(marker)
+        if count != 1:
+            raise ConfigError(
+                f"prompt.review_template section {match.group('title')!r} must contain "
+                f"{marker!r} exactly once (found {count})"
+            )
+    return indexed
+
+
+def format_review_answer(value: Any, *, field: str, kind: str) -> str:
+    if kind == "choice":
+        if type(value) is not int:
+            raise ConfigError(f"review field {field} must be an integer choice")
+        return str(value)
+    if isinstance(value, list):
+        if not all(isinstance(item, str) for item in value):
+            raise ConfigError(f"review field {field} must contain only strings")
+        return "\n".join(f"- {item}" for item in value)
+    if not isinstance(value, str):
+        raise ConfigError(f"review field {field} must be text or a list of text")
+    return value
+
+
+def render_review_text(template: str, review: dict[str, Any]) -> str:
+    """Fill a reviewer_v1 form while preserving its questions and instructions."""
+    indexed = review_template_sections(template)
+    specifications = {
+        title: (field, kind) for title, field, kind in REVIEW_TEMPLATE_SECTIONS
+    }
+    chunks: list[str] = []
+    cursor = 0
+    for match, end in indexed:
+        chunks.append(template[cursor:match.end()])
+        body = template[match.end():end]
+        specification = specifications.get(match.group("title"))
+        if specification is None:
+            chunks.append(body)
+            cursor = end
+            continue
+        field, kind = specification
+        if field not in review:
+            raise ConfigError(f"review is missing field required by text template: {field}")
+        answer = format_review_answer(review[field], field=field, kind=kind)
+        if kind == "choice":
+            body = body.replace("(Your choice here)", answer, 1)
+        elif kind == "attestation":
+            body = body.replace("(No entry)", answer, 1)
+        else:
+            body = body.rstrip(" \t\r\n") + "\n\n"
+            if answer:
+                body += answer + "\n\n"
+        chunks.append(body)
+        cursor = end
+    chunks.append(template[cursor:])
+    return "".join(chunks).rstrip() + "\n"
 
 
 def run_tool(command: list[str]) -> str:
@@ -620,6 +756,8 @@ def validate_static_files(config: ReviewConfig) -> dict[str, Any]:
 
     system_text = config.system_prompt.read_text(encoding="utf-8")
     user_text = config.user_template.read_text(encoding="utf-8")
+    review_template_text = config.review_template.read_text(encoding="utf-8")
+    review_template_sections(review_template_text)
     placeholder_count = user_text.count(config.manuscript_placeholder)
     if placeholder_count != 1:
         raise ConfigError(
@@ -763,6 +901,15 @@ def review_directory(config: ReviewConfig, provider: ProviderConfig, replicate: 
     )
 
 
+def review_text_path(
+    config: ReviewConfig,
+    provider: ProviderConfig,
+    replicate: int,
+) -> Path:
+    filename = f"{provider.provider_id}-{config.variant_id}-review-{replicate:03d}.txt"
+    return config.output_root / TEXT_REVIEWS_DIRNAME / filename
+
+
 def planned_tasks(config: ReviewConfig) -> list[tuple[ProviderConfig, int, Path]]:
     providers = enabled_providers(config)
     tasks: list[tuple[ProviderConfig, int, Path]] = []
@@ -888,6 +1035,84 @@ def plan_payload(config: ReviewConfig, static: dict[str, Any], extraction: dict[
         ],
         "total_calls": len(planned_tasks(config)),
     }
+
+
+def replace_toml_string(
+    lines: list[str],
+    *,
+    table: str,
+    key: str,
+    value: str,
+) -> None:
+    table_pattern = re.compile(
+        rf"^[ \t]*\[[ \t]*{re.escape(table)}[ \t]*\][ \t]*(?:#.*)?(?:\r\n|\n|\r)?$"
+    )
+    any_table_pattern = re.compile(r"^[ \t]*\[.*\][ \t]*(?:#.*)?(?:\r\n|\n|\r)?$")
+    key_pattern = re.compile(
+        rf'''^(?P<prefix>[ \t]*(?:{re.escape(key)}|"{re.escape(key)}"|'{re.escape(key)}')'''
+        rf'''[ \t]*=[ \t]*)(?P<value>"(?:[^"\\]|\\.)*"|'[^']*')'''
+        r'''(?P<suffix>[ \t]*(?:#.*)?(?:\r\n|\n|\r)?)$'''
+    )
+    in_target_table = False
+    replacement_count = 0
+    for index, line in enumerate(lines):
+        if table_pattern.fullmatch(line):
+            in_target_table = True
+            continue
+        if any_table_pattern.fullmatch(line):
+            in_target_table = False
+            continue
+        if not in_target_table:
+            continue
+        match = key_pattern.fullmatch(line)
+        if match:
+            lines[index] = f'{match.group("prefix")}{json.dumps(value)}{match.group("suffix")}'
+            replacement_count += 1
+
+    if replacement_count != 1:
+        raise ConfigError(
+            f"cannot safely update {table}.{key} in the TOML source; "
+            "use a single quoted string assignment inside its standard table"
+        )
+
+
+def record_preflight_hashes(
+    config: ReviewConfig,
+    *,
+    pdf_sha256: str,
+    manuscript_sha256: str,
+) -> bool:
+    try:
+        text = config.config_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"cannot update non-UTF-8 configuration: {exc}") from exc
+    lines = text.splitlines(keepends=True)
+    replace_toml_string(
+        lines,
+        table="document",
+        key="expected_pdf_sha256",
+        value=pdf_sha256,
+    )
+    replace_toml_string(
+        lines,
+        table="extractor",
+        key="expected_text_sha256",
+        value=manuscript_sha256,
+    )
+    replacement = "".join(lines).encode("utf-8")
+    try:
+        updated = tomllib.loads(replacement.decode("utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"updating preflight hashes produced invalid TOML: {exc}") from exc
+    if (
+        updated.get("document", {}).get("expected_pdf_sha256") != pdf_sha256
+        or updated.get("extractor", {}).get("expected_text_sha256") != manuscript_sha256
+    ):
+        raise ConfigError("failed to verify the updated preflight hashes in the TOML configuration")
+    if replacement == config.config_bytes:
+        return False
+    atomic_replace_config(config.config_path, config.config_bytes, replacement)
+    return True
 
 
 def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1638,6 +1863,42 @@ def status_results(config: ReviewConfig) -> list[dict[str, Any]]:
     return results
 
 
+def export_review_texts(
+    config: ReviewConfig,
+    *,
+    template_path: Path,
+    schema_path: Path,
+) -> list[Path]:
+    if not config.output_root.is_dir():
+        raise ConfigError(f"output root does not exist: {config.output_root}")
+    try:
+        template = template_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError(f"cannot read review text template {template_path}: {exc}") from exc
+    review_template_sections(template)
+    local_schema = load_json_file_strict(schema_path, "review text export schema")
+
+    exported: list[Path] = []
+    for provider, replicate, task_dir in planned_tasks(config):
+        if inspect_existing_task(task_dir) != "valid":
+            continue
+        result_path = task_dir / "result" / "review.json"
+        if not result_path.is_file():
+            raise ConfigError(f"valid review is missing result/review.json: {task_dir}")
+        parsed, errors = parse_and_validate(
+            result_path.read_text(encoding="utf-8"),
+            local_schema,
+        )
+        if errors or parsed is None:
+            raise ConfigError(
+                f"cannot export schema-invalid review {result_path}: {'; '.join(errors)}"
+            )
+        destination = review_text_path(config, provider, replicate)
+        atomic_write_text(destination, render_review_text(template, parsed))
+        exported.append(destination)
+    return exported
+
+
 def make_run_manifest(
     config: ReviewConfig,
     static: dict[str, Any],
@@ -1728,8 +1989,17 @@ def command_preflight(config: ReviewConfig) -> int:
         manuscript_path = temporary_root / "manuscript.txt"
         snapshot_pdf(config, pdf_snapshot, static["pdf_sha256"])
         extraction = extract_pdf(config, manuscript_path, pdf_source=pdf_snapshot)
+        hashes_updated = record_preflight_hashes(
+            config,
+            pdf_sha256=static["pdf_sha256"],
+            manuscript_sha256=extraction["manuscript_sha256"],
+        )
         print(json.dumps(plan_payload(config, static, extraction), ensure_ascii=False, indent=2))
-    print("preflight passed; no API call was made", file=sys.stderr)
+    hash_status = "written to" if hashes_updated else "already matched"
+    print(
+        f"preflight passed; hashes {hash_status} {config.config_path}; no API call was made",
+        file=sys.stderr,
+    )
     return 0
 
 
@@ -1980,6 +2250,25 @@ def execute_run(
             )
 
     summary = write_summary_files(config, results)
+    try:
+        text_review_paths = export_review_texts(
+            config,
+            template_path=frozen_inputs.review_template,
+            schema_path=frozen_inputs.local_schema,
+        )
+    except (ConfigError, OSError) as exc:
+        run_manifest["status"] = "complete_with_export_failure"
+        run_manifest["ended_at_utc"] = utc_now()
+        run_manifest["text_review_export_error"] = str(exc)
+        write_json(config.output_root / "run-manifest.json", run_manifest)
+        raise ConfigError(f"reviews completed but text export failed: {exc}") from exc
+
+    text_review_summary = {
+        "directory": str(config.output_root / TEXT_REVIEWS_DIRNAME),
+        "exported": len(text_review_paths),
+    }
+    summary["text_reviews"] = text_review_summary
+    write_json(config.output_root / "summary.json", summary)
     run_manifest["status"] = "complete" if summary["not_valid"] == 0 else "complete_with_failures"
     run_manifest["ended_at_utc"] = utc_now()
     run_manifest["summary"] = {
@@ -1987,6 +2276,7 @@ def execute_run(
         "valid": summary["valid"],
         "not_valid": summary["not_valid"],
     }
+    run_manifest["text_reviews"] = text_review_summary
     write_json(config.output_root / "run-manifest.json", run_manifest)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if summary["not_valid"] == 0 else 1
@@ -2008,8 +2298,7 @@ def command_run(config: ReviewConfig, *, acknowledged: bool) -> int:
     ):
         raise ConfigError(
             "external API execution requires document.expected_pdf_sha256 and "
-            "extractor.expected_text_sha256; run preflight, record the displayed hashes, "
-            "then retry"
+            "extractor.expected_text_sha256; run preflight to record both hashes, then retry"
         )
     api_keys = read_api_keys(config)
     check_output_policy(config, for_run=True)
@@ -2027,6 +2316,40 @@ def command_status(config: ReviewConfig) -> int:
     return 0
 
 
+def command_export_text(config: ReviewConfig, *, template_override: Path | None) -> int:
+    if not config.output_root.is_dir():
+        raise ConfigError(f"output root does not exist: {config.output_root}")
+
+    frozen_template = config.output_root / "inputs" / "review_template.txt"
+    frozen_schema = config.output_root / "schema" / "local.schema.json"
+    if template_override is not None:
+        template_path = template_override.expanduser()
+        if not template_path.is_absolute():
+            template_path = (Path.cwd() / template_path).resolve()
+    else:
+        template_path = frozen_template if frozen_template.is_file() else config.review_template
+    schema_path = frozen_schema if frozen_schema.is_file() else config.local_schema
+
+    descriptor, lock_path = acquire_run_lock(config.output_root)
+    try:
+        exported = export_review_texts(
+            config,
+            template_path=template_path,
+            schema_path=schema_path,
+        )
+    finally:
+        release_run_lock(descriptor, lock_path)
+
+    payload = {
+        "output_directory": str(config.output_root / TEXT_REVIEWS_DIRNAME),
+        "exported": len(exported),
+        "template": str(template_path),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print("text reviews exported locally; no API call was made", file=sys.stderr)
+    return 0
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run reproducible PDF-only AI-review batches from a TOML configuration."
@@ -2034,7 +2357,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--config", type=Path, required=True, help="path to versioned TOML config")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("validate", help="validate config and static inputs; no extraction/network")
-    subparsers.add_parser("preflight", help="extract and verify once; no provider API calls")
+    subparsers.add_parser(
+        "preflight",
+        help="extract, verify, and record input hashes; no provider API calls",
+    )
     run_parser = subparsers.add_parser("run", help="execute configured provider calls")
     run_parser.add_argument(
         "--acknowledge-third-party-upload",
@@ -2042,6 +2368,15 @@ def parse_args() -> argparse.Namespace:
         help="confirm authorization to upload the extracted manuscript",
     )
     subparsers.add_parser("status", help="summarize existing review manifests; no network")
+    export_parser = subparsers.add_parser(
+        "export-text",
+        help="render valid review JSON files as text forms; no network",
+    )
+    export_parser.add_argument(
+        "--template",
+        type=Path,
+        help="optional review-template.txt override (relative to the current directory)",
+    )
     return parser.parse_args()
 
 
@@ -2060,6 +2395,8 @@ def main() -> int:
             )
         if args.command == "status":
             return command_status(config)
+        if args.command == "export-text":
+            return command_export_text(config, template_override=args.template)
         raise RuntimeError(f"unhandled command: {args.command}")
     except (ConfigError, OSError, subprocess.SubprocessError) as exc:
         print(f"ai-review runner error: {exc}", file=sys.stderr)

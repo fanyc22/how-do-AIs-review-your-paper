@@ -11,6 +11,7 @@ import tempfile
 import textwrap
 import threading
 import time
+import tomllib
 import unittest
 from pathlib import Path
 from typing import Any
@@ -206,7 +207,10 @@ class AiReviewRunnerTest(unittest.TestCase):
         (self.project / "prompts" / "user.txt").write_text(
             "<BEGIN>\n{{MANUSCRIPT_TEXT}}\n<END>", encoding="utf-8"
         )
-        (self.project / "review.txt").write_text("fixture review form\n", encoding="utf-8")
+        shutil.copyfile(
+            REPOSITORY_ROOT / "review-template.txt",
+            self.project / "review.txt",
+        )
 
         (self.project / "schemas").mkdir()
         shutil.copyfile(
@@ -420,6 +424,17 @@ store = false
                 completed = self.run_cli("validate")
                 self.assert_failed_with(completed, expected_message)
 
+    def test_validate_rejects_review_template_without_required_sections(self) -> None:
+        self.write_config()
+        (self.project / "review.txt").write_text(
+            "not a reviewer_v1 form\n",
+            encoding="utf-8",
+        )
+
+        completed = self.run_cli("validate")
+
+        self.assert_failed_with(completed, "missing reviewer_v1 section")
+
     def test_preflight_uses_custom_pdftotext_and_never_calls_provider(self) -> None:
         self.write_config(api_url="http://127.0.0.1:9/must-not-be-called")
 
@@ -442,7 +457,7 @@ store = false
             "preflight must clean its temporary copy of the sensitive manuscript text",
         )
 
-    def test_external_preflight_reports_hashes_before_run_requires_them(self) -> None:
+    def test_external_preflight_reports_and_records_hashes(self) -> None:
         self.write_config(
             api_url="https://example.invalid/chat/completions",
             expected_pdf_sha256="",
@@ -451,7 +466,6 @@ store = false
         )
 
         preflight = self.run_cli("preflight")
-        run = self.run_cli("run", "--acknowledge-third-party-upload")
 
         self.assertEqual(preflight.returncode, 0, preflight.stderr)
         preflight_payload = json.loads(preflight.stdout)
@@ -460,8 +474,49 @@ store = false
             preflight_payload["manuscript_sha256"],
             sha256_bytes(self.extracted_text),
         )
-        self.assert_failed_with(run, "requires document.expected_pdf_sha256")
+        updated = tomllib.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            updated["document"]["expected_pdf_sha256"],
+            sha256_bytes(self.pdf_bytes),
+        )
+        self.assertEqual(
+            updated["extractor"]["expected_text_sha256"],
+            sha256_bytes(self.extracted_text),
+        )
         self.assertFalse((self.project / "artifacts" / "reviews").exists())
+
+    def test_preflight_preserves_config_comments_and_permissions_when_recording_hashes(self) -> None:
+        self.write_config(expected_pdf_sha256="", expected_text_sha256="")
+        original = self.config_path.read_text(encoding="utf-8")
+        original = original.replace(
+            'expected_pdf_sha256 = ""',
+            'expected_pdf_sha256 = "" # PDF pin',
+        ).replace(
+            'expected_text_sha256 = ""',
+            'expected_text_sha256 = "" # text pin',
+        )
+        self.config_path.write_text(original, encoding="utf-8")
+        self.config_path.chmod(0o640)
+
+        completed = self.run_cli("preflight")
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        updated = self.config_path.read_text(encoding="utf-8")
+        self.assertIn(f'expected_pdf_sha256 = "{sha256_bytes(self.pdf_bytes)}" # PDF pin', updated)
+        self.assertIn(
+            f'expected_text_sha256 = "{sha256_bytes(self.extracted_text)}" # text pin',
+            updated,
+        )
+        self.assertEqual(self.config_path.stat().st_mode & 0o777, 0o640)
+
+    def test_preflight_does_not_rewrite_mismatched_pinned_hashes(self) -> None:
+        self.write_config(expected_pdf_sha256="", expected_text_sha256="0" * 64)
+        original = self.config_path.read_bytes()
+
+        completed = self.run_cli("preflight")
+
+        self.assert_failed_with(completed, "extracted text SHA-256 mismatch")
+        self.assertEqual(self.config_path.read_bytes(), original)
 
     def test_run_uses_stable_task_names_and_never_persists_api_key(self) -> None:
         with LocalDeepSeekServer() as provider:
@@ -491,6 +546,29 @@ store = false
             self.assertEqual(manifest["status"], "valid")
             self.assertTrue((arm_root / review_id / "result" / "review.json").is_file())
 
+        text_root = self.project / "artifacts" / "reviews" / "reviews-txt"
+        self.assertEqual(
+            sorted(path.name for path in text_root.glob("*.txt")),
+            [
+                "deepseek-fixture-arm-review-001.txt",
+                "deepseek-fixture-arm-review-002.txt",
+            ],
+        )
+        rendered = (text_root / "deepseek-fixture-arm-review-001.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("(Your choice here)", rendered)
+        self.assertNotIn("(No entry)", rendered)
+        self.assertIn("- summary one", rendered)
+        self.assertIn("A schema-valid fixture review.", rendered)
+        self.assertIn("NOT_APPLICABLE_SIMULATED_REVIEW", rendered)
+        summary = json.loads(
+            (self.project / "artifacts" / "reviews" / "summary.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(summary["text_reviews"]["exported"], 2)
+
         for artifact in (self.project / "artifacts" / "reviews").rglob("*"):
             if artifact.is_file():
                 self.assertNotIn(
@@ -499,7 +577,26 @@ store = false
                     f"API key leaked into {artifact}",
                 )
 
+    def test_export_text_regenerates_reviews_without_provider_calls(self) -> None:
+        with LocalDeepSeekServer() as provider:
+            self.write_config(api_url=provider.endpoint)
+            run = self.run_cli("run")
+            requests_after_run = len(provider.requests)
+            text_root = self.project / "artifacts" / "reviews" / "reviews-txt"
+            shutil.rmtree(text_root)
+
+            exported = self.run_cli("export-text")
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        self.assertEqual(len(provider.requests), requests_after_run)
+        payload = json.loads(exported.stdout)
+        self.assertEqual(payload["exported"], 1)
+        self.assertTrue(
+            (text_root / "deepseek-fixture-arm-review-001.txt").is_file()
+        )
     def test_run_enforces_provider_concurrency(self) -> None:
+
         with LocalDeepSeekServer(response_delay=0.15) as provider:
             self.write_config(
                 api_url=provider.endpoint,
