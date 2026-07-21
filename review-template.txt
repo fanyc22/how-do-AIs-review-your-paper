@@ -1,0 +1,173 @@
+==*== Is the paper violating the submission format?
+==-==    If a paper is extensively violating the submission format, please
+==-==    indicate this information.
+==-== Choices:
+==-==    1. The paper meets the submission format rules.
+==-==    2. The paper did not meet the submission format rules.
+==-== Enter the number of your choice:
+
+(Your choice here)
+
+==*== Have You Previously Reviewed This Paper?
+==-== (shown only to administrators)
+==-== Choices:
+==-==    1. No, I have not previously reviewed this paper
+==-==    2. Yes, I believe I have previously reviewed this paper
+==-== Enter the number of your choice:
+
+(Your choice here)
+
+==*== Reviewer expertise
+==-== Choices:
+==-==    1. Expert: I have written one or more papers on this topic and/or
+==-==       I currently work in this area.
+==-==    2. Knowledgeable: I used to work in this area and/or I try to keep
+==-==       up with the literature but might not know the latest
+==-==       developments
+==-==    3. Little or no familiarity.
+==-== Enter the number of your choice:
+
+(Your choice here)
+
+==*== Reviewer Confidence
+==-==    How confident do you feel in your review? Note that confidence is
+==-==    entirely orthogonal to expertise. It is absolutely fine to be an
+==-==    expert in the area of the paper yet have limited confidence in the
+==-==    review (e.g., because the paper was difficult to understand).
+==-==    Similarly, you can be very confident in the review despite low
+==-==    expertise.
+==-== Choices:
+==-==    1. High confidence: I understand the key aspects of the paper to a
+==-==       great extent.
+==-==    2. Medium confidence: I understand much of the paper but not all
+==-==       of it.
+==-==    3. Low: I did not understand the key aspects of the paper.
+==-== Enter the number of your choice:
+
+(Your choice here)
+
+==*== Paper summary
+==-==    Provide an overview of the paper that can help other committee
+==-==    members understand the key ideas and contributions of the work
+==-==    (3-5 bullets). Comments about the content should appear in the
+==-==    "Comments for authors" section below.
+==-== Markdown styling and LaTeX math supported.
+
+
+
+==*== Strengths
+==-==    What are the main insights, contributions, results and other
+==-==    strengths of the paper that may serve as the basis for acceptance
+==-==    (1-3 bullets).
+==-== Markdown styling and LaTeX math supported.
+
+
+
+==*== Weaknesses
+==-==    What are the major weaknesses that may prevent the paper from
+==-==    being accepted (0-3 bullets). Please defer the less consequential
+==-==    weaknesses to "Comments for authors" section.
+==-== Markdown styling and LaTeX math supported.
+
+
+
+==*== How easy is the paper easy to read and understand?
+==-== Choices:
+==-==    1. Very clear: I had no trouble understanding the work.
+==-==    2. Could be better: some non-trivial bits are missing or difficult
+==-==       to understand; the writing is rough in some places.
+==-==    3. Below the bar: significant gaps in the presented ideas and/or
+==-==       poor writing in many places.
+==-== Enter the number of your choice:
+
+(Your choice here)
+
+==*== Novelty of Work
+==-== Choices:
+==-==    1. High / Significant novelty: introduces a clearly new
+==-==       idea/paradigm
+==-==    2. Moderate novelty: meaningful extension or combination of ideas
+==-==    3. Limited novelty: small tweak or incremental improvement
+==-==    4. Minimal / None: largely known ideas with little new
+==-==       contribution
+==-== Enter the number of your choice:
+
+(Your choice here)
+
+==*== Evaluation methodology
+==-== Choices:
+==-==    1. Strong: Thorough methodology with convincing results
+==-==    2. Acceptable: Reasonable methodology and results to demonstrate
+==-==       value of idea
+==-==    3. Fair: Reasonable methodology but need more results
+==-==    4. Poor: Unacceptable methodology and/or results.
+==-== Enter the number of your choice:
+
+(Your choice here)
+
+==*== Pre-Rebuttal Overall merit
+==-== Choices:
+==-==    1. Accept as it is -- High-quality paper that's bound to move the
+==-==       needle in at least one major dimension (e.g., radically new
+==-==       insights, new research direction, methodological breakthrough).
+==-==       Must have in the program.
+==-==    2. Accept with minor changes-- Solid paper with concerns that can
+==-==       be easily addressed in a rebuttal. Should have it in the
+==-==       program.
+==-==    3. Minor revision -- Reasonable paper with incremental improvement
+==-==       or with some deficiencies which could be addressed by a
+==-==       revision.
+==-==    4. Major revision -- Fair work but with concerns. Satisfactory
+==-==       revision is critical for acceptance in the program
+==-==    5. Reject -- Serious problems that entirely compromise the paper.
+==-==       Revision will not help.
+==-== Enter the number of your choice:
+
+(Your choice here)
+
+==*== Comments for authors
+==-==    Please provide constructive comments justifying your reasons for
+==-==    favoring acceptance or rejection of the paper, and that will help
+==-==    the authors improve the paper.
+==-== Markdown styling and LaTeX math supported.
+
+
+
+==*== Questions/Issues for the authors to address in the rebuttal/revision
+==-==    Please list any questions you want the authors to respond to. Be
+==-==    specific -- you can't expect the reviewers to address your
+==-==    questions in the rebuttal if they can't figure out what the
+==-==    questions are.
+==-==
+==-==    Please also suggest specific improvements, if any, you would like
+==-==    the authors to make to the paper in the revision. Be specific and
+==-==    realistic in expectations, keeping in mind that the authors will
+==-==    have only ~2 weeks for the revision.
+==-== Markdown styling and LaTeX math supported.
+
+
+
+==*== Suggest expert(s) to review this paper
+==-== (shown only to administrators)
+==-==    You may suggest one or more experts to review the paper,
+==-==    particularly if you feel that your own expertise or confidence is
+==-==    low. Please try to identify expert(s) from the TPC first, but if
+==-==    need be, do suggest from outside the program committee.
+==-== Markdown styling and LaTeX math supported.
+
+
+
+==*== LLM Usage Attestation
+==-== (hidden from authors)
+==-==    I attest that my review reflects my own original opinions and
+==-==    assessments. I have not used AI tools to generate ideas or
+==-==    judgments for this review. If I used AI tools, it was only to
+==-==    polish language. I also confirm that I did not upload any
+==-==    submitted papers or review content to public AI systems.
+==-== Enter ‘Yes’ here.
+
+(No entry)
+
+==*== Comments for PC
+==-== (hidden from authors)
+==-== Markdown styling and LaTeX math supported.

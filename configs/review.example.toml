@@ -9,8 +9,8 @@ variant_id = "paper-v1"
 
 [document]
 pdf = "/absolute/path/to/your/paper.pdf"
-# Leave hashes empty for the first local preflight. Copy the displayed values
-# here before an external API run.
+# Leave hashes empty for the first local preflight. Preflight records both
+# values here automatically before an external API run.
 expected_pdf_sha256 = ""
 
 [extractor]
@@ -23,7 +23,7 @@ expected_text_sha256 = ""
 system = "prompts/reviewer_v1/system.txt"
 user_template = "prompts/reviewer_v1/user.txt"
 manuscript_placeholder = "{{MANUSCRIPT_TEXT}}"
-review_template = "templates/review-form.txt"
+review_template = "review-template.txt"
 
 [validation]
 local_schema = "schemas/reviewer_v1.schema.json"
