@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configuration-driven, PDF-only DeepSeek/Gemini review batch runner.
+"""Configuration-driven, PDF-only multi-provider review batch runner.
 
 The runner freezes one extracted manuscript input, schedules independent
 provider calls, validates structured outputs, and records reproducible
@@ -40,9 +40,18 @@ os.umask(0o077)
 
 SCHEMA_VERSION = 1
 VALID_ADAPTERS = {
-    "deepseek": "deepseek_chat_completions",
-    "gemini": "gemini_interactions",
+    "deepseek": ("deepseek_chat_completions",),
+    "gemini": ("gemini_interactions", "poixe_gemini_content"),
+    "openai": ("openai_responses", "poixe_openai_responses"),
+    "claude": ("claude_messages", "poixe_claude_messages"),
+    "glm": ("glm_chat_completions",),
 }
+OPENAI_RESPONSE_ADAPTERS = frozenset({"openai_responses", "poixe_openai_responses"})
+CLAUDE_MESSAGE_ADAPTERS = frozenset({"claude_messages", "poixe_claude_messages"})
+GEMINI_SCHEMA_ADAPTERS = frozenset({"gemini_interactions", "poixe_gemini_content"})
+POIXE_ADAPTERS = frozenset(
+    {"poixe_gemini_content", "poixe_openai_responses", "poixe_claude_messages"}
+)
 SENSITIVE_RESPONSE_KEYS = {
     "thought",
     "thoughts",
@@ -559,10 +568,17 @@ def load_config(path: Path) -> ReviewConfig:
     read_timeout = require_positive_number(timeouts["read_seconds"], "timeouts.read_seconds")
 
     providers_table = ensure_table(raw["providers"], "providers")
-    check_keys(providers_table, label="providers", required={"deepseek", "gemini"})
+    check_keys(
+        providers_table,
+        label="providers",
+        required={"deepseek", "gemini"},
+        optional={"openai", "claude", "glm"},
+    )
     providers: list[ProviderConfig] = []
     output_subdirs: set[str] = set()
-    for provider_id in ("deepseek", "gemini"):
+    for provider_id in VALID_ADAPTERS:
+        if provider_id not in providers_table:
+            continue
         provider = ensure_table(providers_table[provider_id], f"providers.{provider_id}")
         check_keys(
             provider,
@@ -582,9 +598,11 @@ def load_config(path: Path) -> ReviewConfig:
         )
         enabled = require_bool(provider["enabled"], f"providers.{provider_id}.enabled")
         adapter = require_string(provider["adapter"], f"providers.{provider_id}.adapter")
-        if adapter != VALID_ADAPTERS[provider_id]:
+        allowed_adapters = VALID_ADAPTERS[provider_id]
+        if adapter not in allowed_adapters:
+            expected = " or ".join(repr(value) for value in allowed_adapters)
             raise ConfigError(
-                f"providers.{provider_id}.adapter must be {VALID_ADAPTERS[provider_id]!r}"
+                f"providers.{provider_id}.adapter must be {expected}"
             )
         endpoint = validate_endpoint(provider["api_url"], f"providers.{provider_id}.api_url")
         model = require_string(provider["model"], f"providers.{provider_id}.model")
@@ -620,7 +638,7 @@ def load_config(path: Path) -> ReviewConfig:
                     "providers.deepseek.request.reasoning_effort",
                 ),
             }
-        else:
+        elif provider_id == "gemini":
             check_keys(
                 request_options,
                 label="providers.gemini.request",
@@ -636,6 +654,94 @@ def load_config(path: Path) -> ReviewConfig:
                     "providers.gemini.request.thinking_summaries",
                 ),
                 "store": require_bool(request_options["store"], "providers.gemini.request.store"),
+            }
+        elif provider_id == "openai":
+            check_keys(
+                request_options,
+                label="providers.openai.request",
+                required={"reasoning_effort", "reasoning_mode", "store"},
+            )
+            reasoning_effort = require_string(
+                request_options["reasoning_effort"],
+                "providers.openai.request.reasoning_effort",
+            )
+            if reasoning_effort not in {"none", "low", "medium", "high", "xhigh", "max"}:
+                raise ConfigError(
+                    "providers.openai.request.reasoning_effort must be one of "
+                    "'none', 'low', 'medium', 'high', 'xhigh', or 'max'"
+                )
+            reasoning_mode = require_string(
+                request_options["reasoning_mode"],
+                "providers.openai.request.reasoning_mode",
+            )
+            if reasoning_mode not in {"standard", "pro"}:
+                raise ConfigError(
+                    "providers.openai.request.reasoning_mode must be 'standard' or 'pro'"
+                )
+            request_options = {
+                "reasoning_effort": reasoning_effort,
+                "reasoning_mode": reasoning_mode,
+                "store": require_bool(
+                    request_options["store"],
+                    "providers.openai.request.store",
+                ),
+            }
+        elif provider_id == "claude":
+            check_keys(
+                request_options,
+                label="providers.claude.request",
+                required={"thinking_type", "effort"},
+            )
+            thinking_type = require_string(
+                request_options["thinking_type"],
+                "providers.claude.request.thinking_type",
+            )
+            if thinking_type != "adaptive":
+                raise ConfigError(
+                    "providers.claude.request.thinking_type must be 'adaptive'"
+                )
+            effort = require_string(
+                request_options["effort"],
+                "providers.claude.request.effort",
+            )
+            if effort not in {"low", "medium", "high", "xhigh", "max"}:
+                raise ConfigError(
+                    "providers.claude.request.effort must be one of "
+                    "'low', 'medium', 'high', 'xhigh', or 'max'"
+                )
+            request_options = {
+                "thinking_type": thinking_type,
+                "effort": effort,
+            }
+        else:
+            check_keys(
+                request_options,
+                label="providers.glm.request",
+                required={"thinking", "reasoning_effort"},
+            )
+            reasoning_effort = require_string(
+                request_options["reasoning_effort"],
+                "providers.glm.request.reasoning_effort",
+            )
+            if reasoning_effort not in {
+                "none",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+            }:
+                raise ConfigError(
+                    "providers.glm.request.reasoning_effort must be one of "
+                    "'none', 'minimal', 'low', 'medium', 'high', 'xhigh', or 'max'"
+                )
+            request_options = {
+                "thinking": require_bool(
+                    request_options["thinking"],
+                    "providers.glm.request.thinking",
+                ),
+                "reasoning_effort": reasoning_effort,
             }
         providers.append(
             ProviderConfig(
@@ -1263,6 +1369,82 @@ def build_request(
             "stream": False,
         }
         return body, {"Content-Type": "application/json"}
+    if provider.adapter == "poixe_gemini_content":
+        body = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [{"text": user_prompt}],
+                }
+            ],
+            "generationConfig": {
+                "maxOutputTokens": provider.max_output_tokens,
+                "responseMimeType": "application/json",
+                "responseSchema": gemini_schema,
+                "thinkingConfig": {
+                    "thinkingLevel": provider.request["thinking_level"],
+                    "includeThoughts": False,
+                },
+            },
+        }
+        return body, {"Content-Type": "application/json"}
+    if provider.adapter in OPENAI_RESPONSE_ADAPTERS:
+        body = {
+            "model": provider.model,
+            "instructions": system_prompt,
+            "input": user_prompt,
+            "reasoning": {
+                "effort": provider.request["reasoning_effort"],
+                "mode": provider.request["reasoning_mode"],
+            },
+            "text": {
+                "format": {
+                    "type": "json_schema",
+                    "name": "reviewer_v1",
+                    "strict": True,
+                    "schema": gemini_schema,
+                }
+            },
+            "max_output_tokens": provider.max_output_tokens,
+            "store": provider.request["store"],
+        }
+        return body, {"Content-Type": "application/json"}
+    if provider.adapter in CLAUDE_MESSAGE_ADAPTERS:
+        body = {
+            "model": provider.model,
+            "max_tokens": provider.max_output_tokens,
+            "system": system_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+            "thinking": {"type": provider.request["thinking_type"]},
+            "output_config": {
+                "effort": provider.request["effort"],
+                "format": {
+                    "type": "json_schema",
+                    "schema": gemini_schema,
+                },
+            },
+        }
+        return body, {
+            "Content-Type": "application/json",
+            "anthropic-version": "2023-06-01",
+        }
+    if provider.adapter == "glm_chat_completions":
+        body = {
+            "model": provider.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "stream": False,
+            "max_tokens": provider.max_output_tokens,
+            "response_format": {"type": "json_object"},
+            "thinking": {
+                "type": "enabled" if provider.request["thinking"] else "disabled"
+            },
+            "reasoning_effort": provider.request["reasoning_effort"],
+        }
+        return body, {"Content-Type": "application/json"}
     raise RuntimeError(f"unsupported adapter: {provider.adapter}")
 
 
@@ -1289,15 +1471,66 @@ def extract_gemini_text(data: dict[str, Any]) -> str | None:
     return output_text if isinstance(output_text, str) else None
 
 
+def extract_openai_response_text(data: dict[str, Any]) -> str | None:
+    texts: list[str] = []
+    output = data.get("output")
+    if isinstance(output, list):
+        for item in output:
+            if not isinstance(item, dict) or item.get("type") != "message":
+                continue
+            content = item.get("content")
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if (
+                    isinstance(block, dict)
+                    and block.get("type") == "output_text"
+                    and isinstance(block.get("text"), str)
+                ):
+                    texts.append(block["text"])
+    if texts:
+        return "".join(texts)
+    output_text = data.get("output_text")
+    return output_text if isinstance(output_text, str) else None
+
+
+def extract_claude_text(data: dict[str, Any]) -> str | None:
+    texts: list[str] = []
+    content = data.get("content")
+    if isinstance(content, list):
+        for block in content:
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "text"
+                and isinstance(block.get("text"), str)
+            ):
+                texts.append(block["text"])
+    return "".join(texts) if texts else None
+
+
+def append_model_mismatch(
+    provider: ProviderConfig,
+    returned_model: Any,
+    errors: list[str],
+) -> None:
+    """Keep strict direct-provider checks while allowing Poixe to resolve model aliases."""
+    if provider.adapter not in POIXE_ADAPTERS and returned_model != provider.model:
+        errors.append(
+            f"returned_model:{returned_model!r} does not match configured model "
+            f"{provider.model!r}"
+        )
+
+
 def extract_provider_content(
     provider: ProviderConfig,
     data: dict[str, Any],
 ) -> tuple[str | None, dict[str, Any], list[str]]:
     errors: list[str] = []
-    if provider.adapter == "deepseek_chat_completions":
+    if provider.adapter in {"deepseek_chat_completions", "glm_chat_completions"}:
+        provider_label = "DeepSeek" if provider.provider_id == "deepseek" else "GLM"
         choices = data.get("choices")
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
-            return None, {}, ["expected exactly one DeepSeek choice"]
+            return None, {}, [f"expected exactly one {provider_label} choice"]
         choice = choices[0]
         finish_reason = choice.get("finish_reason")
         if finish_reason == "length":
@@ -1312,14 +1545,95 @@ def extract_provider_content(
             "finish_reason": finish_reason,
             "usage": data.get("usage"),
         }
-        if data.get("model") != provider.model:
-            errors.append(
-                f"returned_model:{data.get('model')!r} does not match configured model "
-                f"{provider.model!r}"
-            )
+        append_model_mismatch(provider, data.get("model"), errors)
         if not isinstance(content, str) or not content.strip():
             errors.append("empty assistant content")
             content = None
+        return content, metadata, errors
+
+    if provider.adapter == "poixe_gemini_content":
+        candidates = data.get("candidates")
+        if (
+            not isinstance(candidates, list)
+            or len(candidates) != 1
+            or not isinstance(candidates[0], dict)
+        ):
+            return None, {}, ["expected exactly one Gemini candidate"]
+        candidate = candidates[0]
+        finish_reason = candidate.get("finishReason")
+        if finish_reason == "MAX_TOKENS":
+            errors.append("finish_reason:MAX_TOKENS (output-token limit)")
+        elif finish_reason != "STOP":
+            errors.append(f"finish_reason:{finish_reason}")
+        content_object = candidate.get("content")
+        parts = content_object.get("parts") if isinstance(content_object, dict) else None
+        texts = [
+            part["text"]
+            for part in parts
+            if (
+                isinstance(part, dict)
+                and not part.get("thought", False)
+                and isinstance(part.get("text"), str)
+            )
+        ] if isinstance(parts, list) else []
+        content = "".join(texts)
+        if not content.strip():
+            errors.append("empty Gemini candidate text")
+            content = None
+        metadata = {
+            "response_id": data.get("responseId"),
+            "returned_model": data.get("modelVersion"),
+            "finish_reason": finish_reason,
+            "usage": data.get("usageMetadata"),
+            "prompt_feedback": data.get("promptFeedback"),
+        }
+        return content, metadata, errors
+
+    if provider.adapter in OPENAI_RESPONSE_ADAPTERS:
+        status = data.get("status")
+        if status != "completed":
+            incomplete_details = data.get("incomplete_details")
+            reason = (
+                incomplete_details.get("reason")
+                if isinstance(incomplete_details, dict)
+                else None
+            )
+            suffix = f":{reason}" if reason else ""
+            errors.append(f"response_status:{status}{suffix}")
+            if reason == "max_output_tokens":
+                errors.append("output-token limit")
+        content = extract_openai_response_text(data)
+        if not isinstance(content, str) or not content.strip():
+            errors.append("empty response output text")
+            content = None
+        metadata = {
+            "response_id": data.get("id"),
+            "returned_model": data.get("model"),
+            "status": status,
+            "incomplete_details": data.get("incomplete_details"),
+            "usage": data.get("usage"),
+        }
+        append_model_mismatch(provider, data.get("model"), errors)
+        return content, metadata, errors
+
+    if provider.adapter in CLAUDE_MESSAGE_ADAPTERS:
+        stop_reason = data.get("stop_reason")
+        if stop_reason == "max_tokens":
+            errors.append("stop_reason:max_tokens (output-token limit)")
+        elif stop_reason != "end_turn":
+            errors.append(f"stop_reason:{stop_reason}")
+        content = extract_claude_text(data)
+        if not isinstance(content, str) or not content.strip():
+            errors.append("empty Claude text content")
+            content = None
+        metadata = {
+            "message_id": data.get("id"),
+            "returned_model": data.get("model"),
+            "stop_reason": stop_reason,
+            "stop_sequence": data.get("stop_sequence"),
+            "usage": data.get("usage"),
+        }
+        append_model_mismatch(provider, data.get("model"), errors)
         return content, metadata, errors
 
     status = data.get("status")
@@ -1335,11 +1649,7 @@ def extract_provider_content(
         "status": status,
         "usage": data.get("usage"),
     }
-    if data.get("model") != provider.model:
-        errors.append(
-            f"returned_model:{data.get('model')!r} does not match configured model "
-            f"{provider.model!r}"
-        )
+    append_model_mismatch(provider, data.get("model"), errors)
     return content, metadata, errors
 
 
@@ -1402,6 +1712,10 @@ def validate_existing_review(
         }
         if provider.provider_id == "gemini":
             expected_values[("schema", "gemini_provider_sha256")] = static[
+                "gemini_provider_schema_sha256"
+            ]
+        elif provider.adapter in OPENAI_RESPONSE_ADAPTERS | CLAUDE_MESSAGE_ADAPTERS:
+            expected_values[("schema", "provider_sha256")] = static[
                 "gemini_provider_schema_sha256"
             ]
         for (section, field), expected in expected_values.items():
@@ -1505,10 +1819,15 @@ def run_review_task(
         user_prompt=user_prompt,
         gemini_schema=gemini_schema,
     )
-    if provider.adapter == "deepseek_chat_completions":
+    if provider.adapter in {
+        "deepseek_chat_completions",
+        "glm_chat_completions",
+    } | OPENAI_RESPONSE_ADAPTERS:
         headers["Authorization"] = f"Bearer {api_key}"
-    else:
+    elif provider.adapter in GEMINI_SCHEMA_ADAPTERS:
         headers["x-goog-api-key"] = api_key
+    else:
+        headers["x-api-key"] = api_key
 
     shutil.copyfile(frozen.manuscript, inputs_dir / "manuscript.txt")
     atomic_write_text(inputs_dir / "system.txt", system_prompt)
@@ -1516,7 +1835,9 @@ def run_review_task(
     atomic_write_text(inputs_dir / "user.txt", user_prompt)
     write_json(inputs_dir / "request.sanitized.json", request_body)
     shutil.copyfile(frozen.local_schema, schema_dir / config.local_schema.name)
-    if provider.provider_id == "gemini":
+    if provider.adapter in (
+        GEMINI_SCHEMA_ADAPTERS | OPENAI_RESPONSE_ADAPTERS | CLAUDE_MESSAGE_ADAPTERS
+    ):
         shutil.copyfile(
             frozen.gemini_provider_schema,
             schema_dir / config.gemini_provider_schema.name,
@@ -1545,6 +1866,15 @@ def run_review_task(
         },
         "schema": {
             "local_sha256": static["local_schema_sha256"],
+            "provider_sha256": (
+                static["gemini_provider_schema_sha256"]
+                if provider.adapter in (
+                    GEMINI_SCHEMA_ADAPTERS
+                    | OPENAI_RESPONSE_ADAPTERS
+                    | CLAUDE_MESSAGE_ADAPTERS
+                )
+                else None
+            ),
             "gemini_provider_sha256": (
                 static["gemini_provider_schema_sha256"]
                 if provider.provider_id == "gemini"

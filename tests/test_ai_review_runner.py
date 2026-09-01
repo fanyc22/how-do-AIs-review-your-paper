@@ -186,6 +186,136 @@ class LocalGeminiServer:
         self.thread.join(timeout=5)
 
 
+class _NativeProviderHandler(http.server.BaseHTTPRequestHandler):
+    server_version = "LocalNativeProviderFixture/1"
+
+    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        length = int(self.headers.get("Content-Length", "0"))
+        request_body = json.loads(self.rfile.read(length).decode("utf-8"))
+        self.server.requests.append(  # type: ignore[attr-defined]
+            {
+                "path": self.path,
+                "authorization": self.headers.get("Authorization"),
+                "api_key": self.headers.get("x-api-key"),
+                "google_api_key": self.headers.get("x-goog-api-key"),
+                "anthropic_version": self.headers.get("anthropic-version"),
+                "body": request_body,
+            }
+        )
+        provider_kind = self.server.provider_kind  # type: ignore[attr-defined]
+        model = self.server.model  # type: ignore[attr-defined]
+        review_text = json.dumps(valid_review())
+        if provider_kind == "poixe_gemini":
+            response = {
+                "responseId": "gemini-poixe-fixture",
+                "modelVersion": model + "-resolved",
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {
+                            "role": "model",
+                            "parts": [{"text": review_text}],
+                        },
+                    }
+                ],
+                "usageMetadata": {
+                    "promptTokenCount": 10,
+                    "candidatesTokenCount": 20,
+                    "totalTokenCount": 30,
+                },
+            }
+        elif provider_kind == "openai":
+            response = {
+                "id": "resp_local_fixture",
+                "model": model,
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "reasoning",
+                        "summary": [{"type": "summary_text", "text": "private reasoning"}],
+                    },
+                    {
+                        "type": "message",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": review_text}],
+                    },
+                ],
+                "usage": {"input_tokens": 10, "output_tokens": 20, "total_tokens": 30},
+            }
+        elif provider_kind == "claude":
+            response = {
+                "id": "msg_local_fixture",
+                "type": "message",
+                "model": model,
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "content": [
+                    {"type": "thinking", "thinking": "private thinking", "signature": "sig"},
+                    {"type": "text", "text": review_text},
+                ],
+                "usage": {"input_tokens": 10, "output_tokens": 20},
+            }
+        else:
+            response = {
+                "id": "glm_local_fixture",
+                "model": model,
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": review_text,
+                            "reasoning_content": "private reasoning",
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+            }
+        encoded = json.dumps(response).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def log_message(self, _format: str, *_args: object) -> None:
+        return
+
+
+class LocalNativeProviderServer:
+    def __init__(self, provider_kind: str, model: str) -> None:
+        self.provider_kind = provider_kind
+        self.model = model
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _NativeProviderHandler)
+        self.httpd.requests = []  # type: ignore[attr-defined]
+        self.httpd.provider_kind = provider_kind  # type: ignore[attr-defined]
+        self.httpd.model = model  # type: ignore[attr-defined]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    @property
+    def endpoint(self) -> str:
+        host, port = self.httpd.server_address
+        paths = {
+            "poixe_gemini": f"/v1beta/models/{self.model}:generateContent",
+            "openai": "/v1/responses",
+            "claude": "/v1/messages",
+            "glm": "/chat/completions",
+        }
+        return f"http://{host}:{port}{paths[self.provider_kind]}"
+
+    @property
+    def requests(self) -> list[dict[str, Any]]:
+        return self.httpd.requests  # type: ignore[attr-defined,no-any-return]
+
+    def __enter__(self) -> "LocalNativeProviderServer":
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=5)
+
+
 class AiReviewRunnerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
@@ -225,12 +355,23 @@ class AiReviewRunnerTest(unittest.TestCase):
         (self.project / "keys").mkdir()
         self.deepseek_secret = "DEEPSEEK_TEST_SECRET_DO_NOT_PERSIST"
         self.gemini_secret = "GEMINI_TEST_SECRET_DO_NOT_PERSIST"
+        self.openai_secret = "OPENAI_TEST_SECRET_DO_NOT_PERSIST"
+        self.claude_secret = "CLAUDE_TEST_SECRET_DO_NOT_PERSIST"
+        self.glm_secret = "GLM_TEST_SECRET_DO_NOT_PERSIST"
         (self.project / "keys" / "deepseek.txt").write_text(
             self.deepseek_secret + "\n", encoding="utf-8"
         )
         (self.project / "keys" / "gemini.txt").write_text(
             self.gemini_secret + "\n", encoding="utf-8"
         )
+        for provider_id, secret in {
+            "openai": self.openai_secret,
+            "claude": self.claude_secret,
+            "glm": self.glm_secret,
+        }.items():
+            (self.project / "keys" / f"{provider_id}.txt").write_text(
+                secret + "\n", encoding="utf-8"
+            )
 
         self.extracted_text = b"fixture manuscript extracted from the PDF\n"
         tools = self.project / "tools"
@@ -275,6 +416,7 @@ class AiReviewRunnerTest(unittest.TestCase):
         *,
         api_url: str = "http://127.0.0.1:9/chat/completions",
         gemini_api_url: str = "http://127.0.0.1:9/interactions",
+        gemini_adapter: str = "gemini_interactions",
         deepseek_enabled: bool = True,
         gemini_enabled: bool = False,
         deepseek_replicates: int = 1,
@@ -284,6 +426,7 @@ class AiReviewRunnerTest(unittest.TestCase):
         expected_text_sha256: str | None = None,
         require_upload_acknowledgement: bool = False,
         top_level_extra: str = "",
+        additional_providers: str = "",
     ) -> Path:
         pdf_sha256 = (
             sha256_bytes(self.pdf_bytes)
@@ -361,7 +504,7 @@ reasoning_effort = "high"
 
 [providers.gemini]
 enabled = {str(gemini_enabled).lower()}
-adapter = "gemini_interactions"
+adapter = "{gemini_adapter}"
 api_url = "{gemini_api_url}"
 model = "gemini-fixture"
 api_key_file = "keys/gemini.txt"
@@ -374,6 +517,7 @@ max_output_tokens = 4096
 thinking_level = "high"
 thinking_summaries = "none"
 store = false
+{additional_providers}
 """
         self.config_path.write_text(config, encoding="utf-8")
         return self.config_path
@@ -652,6 +796,198 @@ store = false
                     artifact.read_text(encoding="utf-8", errors="replace"),
                     f"Gemini API key leaked into {artifact}",
                 )
+
+    def test_poixe_gemini_content_uses_native_protocol_and_high_thinking(self) -> None:
+        model = "gemini-fixture"
+        with LocalNativeProviderServer("poixe_gemini", model) as provider:
+            self.write_config(
+                deepseek_enabled=False,
+                gemini_enabled=True,
+                gemini_adapter="poixe_gemini_content",
+                gemini_api_url=provider.endpoint,
+            )
+            completed = self.run_cli("run")
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(len(provider.requests), 1)
+        request = provider.requests[0]
+        self.assertEqual(request["google_api_key"], self.gemini_secret)
+        self.assertEqual(
+            request["path"],
+            "/v1beta/models/gemini-fixture:generateContent",
+        )
+        self.assertEqual(
+            request["body"]["generationConfig"]["thinkingConfig"],
+            {"thinkingLevel": "high", "includeThoughts": False},
+        )
+        self.assertEqual(
+            request["body"]["generationConfig"]["responseMimeType"],
+            "application/json",
+        )
+        review_root = (
+            self.project / "artifacts" / "reviews" / "gemini-fixture"
+            / "fixture-arm" / "review-001"
+        )
+        self.assertEqual(
+            json.loads((review_root / "result" / "review.json").read_text(encoding="utf-8")),
+            valid_review(),
+        )
+
+    def test_openai_responses_uses_frontier_reasoning_and_structured_output(self) -> None:
+        model = "gpt-fixture"
+        with LocalNativeProviderServer("openai", model) as provider:
+            self.write_config(
+                deepseek_enabled=False,
+                additional_providers=textwrap.dedent(
+                    f"""
+
+                    [providers.openai]
+                    enabled = true
+                    adapter = "openai_responses"
+                    api_url = "{provider.endpoint}"
+                    model = "{model}"
+                    api_key_file = "keys/openai.txt"
+                    replicates = 1
+                    concurrency = 1
+                    output_subdir = "openai-fixture"
+                    max_output_tokens = 4096
+
+                    [providers.openai.request]
+                    reasoning_effort = "max"
+                    reasoning_mode = "pro"
+                    store = false
+                    """
+                ),
+            )
+            completed = self.run_cli("run")
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(len(provider.requests), 1)
+        request = provider.requests[0]
+        self.assertEqual(request["authorization"], f"Bearer {self.openai_secret}")
+        self.assertIsNone(request["api_key"])
+        self.assertEqual(request["body"]["reasoning"], {"effort": "max", "mode": "pro"})
+        self.assertFalse(request["body"]["store"])
+        self.assertEqual(request["body"]["text"]["format"]["type"], "json_schema")
+        self.assertTrue(request["body"]["text"]["format"]["strict"])
+        self.assertEqual(
+            request["body"]["text"]["format"]["schema"],
+            json.loads((self.project / "schemas" / "gemini.json").read_text(encoding="utf-8")),
+        )
+        review_root = (
+            self.project / "artifacts" / "reviews" / "openai-fixture"
+            / "fixture-arm" / "review-001"
+        )
+        self.assertEqual(
+            json.loads((review_root / "result" / "review.json").read_text(encoding="utf-8")),
+            valid_review(),
+        )
+        sanitized = (
+            review_root / "attempts" / "generation-001" / "provider-response.sanitized.json"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("private reasoning", sanitized)
+        self.assertNotIn(self.openai_secret, sanitized)
+
+    def test_claude_messages_uses_adaptive_max_and_structured_output(self) -> None:
+        model = "claude-fixture"
+        with LocalNativeProviderServer("claude", model) as provider:
+            self.write_config(
+                deepseek_enabled=False,
+                additional_providers=textwrap.dedent(
+                    f"""
+
+                    [providers.claude]
+                    enabled = true
+                    adapter = "claude_messages"
+                    api_url = "{provider.endpoint}"
+                    model = "{model}"
+                    api_key_file = "keys/claude.txt"
+                    replicates = 1
+                    concurrency = 1
+                    output_subdir = "claude-fixture"
+                    max_output_tokens = 4096
+
+                    [providers.claude.request]
+                    thinking_type = "adaptive"
+                    effort = "max"
+                    """
+                ),
+            )
+            completed = self.run_cli("run")
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(len(provider.requests), 1)
+        request = provider.requests[0]
+        self.assertIsNone(request["authorization"])
+        self.assertEqual(request["api_key"], self.claude_secret)
+        self.assertEqual(request["anthropic_version"], "2023-06-01")
+        self.assertEqual(request["body"]["thinking"], {"type": "adaptive"})
+        self.assertEqual(request["body"]["output_config"]["effort"], "max")
+        self.assertEqual(
+            request["body"]["output_config"]["format"]["type"],
+            "json_schema",
+        )
+        review_root = (
+            self.project / "artifacts" / "reviews" / "claude-fixture"
+            / "fixture-arm" / "review-001"
+        )
+        self.assertEqual(
+            json.loads((review_root / "result" / "review.json").read_text(encoding="utf-8")),
+            valid_review(),
+        )
+        sanitized = (
+            review_root / "attempts" / "generation-001" / "provider-response.sanitized.json"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("private thinking", sanitized)
+        self.assertNotIn(self.claude_secret, sanitized)
+
+    def test_glm_chat_completions_uses_enabled_max_reasoning(self) -> None:
+        model = "glm-fixture"
+        with LocalNativeProviderServer("glm", model) as provider:
+            self.write_config(
+                deepseek_enabled=False,
+                additional_providers=textwrap.dedent(
+                    f"""
+
+                    [providers.glm]
+                    enabled = true
+                    adapter = "glm_chat_completions"
+                    api_url = "{provider.endpoint}"
+                    model = "{model}"
+                    api_key_file = "keys/glm.txt"
+                    replicates = 1
+                    concurrency = 1
+                    output_subdir = "glm-fixture"
+                    max_output_tokens = 4096
+
+                    [providers.glm.request]
+                    thinking = true
+                    reasoning_effort = "max"
+                    """
+                ),
+            )
+            completed = self.run_cli("run")
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(len(provider.requests), 1)
+        request = provider.requests[0]
+        self.assertEqual(request["authorization"], f"Bearer {self.glm_secret}")
+        self.assertEqual(request["body"]["thinking"], {"type": "enabled"})
+        self.assertEqual(request["body"]["reasoning_effort"], "max")
+        self.assertEqual(request["body"]["response_format"], {"type": "json_object"})
+        review_root = (
+            self.project / "artifacts" / "reviews" / "glm-fixture"
+            / "fixture-arm" / "review-001"
+        )
+        self.assertEqual(
+            json.loads((review_root / "result" / "review.json").read_text(encoding="utf-8")),
+            valid_review(),
+        )
+        sanitized = (
+            review_root / "attempts" / "generation-001" / "provider-response.sanitized.json"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("private reasoning", sanitized)
+        self.assertNotIn(self.glm_secret, sanitized)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@
 
 A reproducible, configuration-driven harness for studying how AI reviewers
 evaluate a compiled research paper. It extracts text from a PDF once, freezes
-the exact input, sends identical review prompts to DeepSeek and/or Gemini,
+the exact input, sends identical review prompts to DeepSeek, Gemini, OpenAI,
+Claude, and/or GLM,
 validates structured responses, and preserves an auditable manifest for every
 replicate.
 
@@ -19,7 +20,9 @@ paper validation, or estimates of acceptance probability.
 - TOML configuration for PDF/tool paths, prompts, schemas, API endpoints,
   models, key files, replicate counts, concurrency, retries, timeouts, and
   output paths.
-- Independent DeepSeek chat-completions and Gemini interactions adapters.
+- Independent DeepSeek/GLM chat-completions, Gemini interactions, OpenAI
+  Responses, and Claude Messages adapters, plus native-protocol Poixe relay
+  adapters for Gemini, OpenAI, and Claude.
 - One ephemeral frozen PDF snapshot and one `pdftotext` extraction shared by
   all calls; the snapshot is deleted after preparation.
 - Global and per-provider concurrency limits.
@@ -37,7 +40,7 @@ compiled PDF
     -> snapshot + SHA-256
     -> pdftotext -raw
     -> frozen manuscript text
-    -> bounded DeepSeek / Gemini scheduler
+    -> bounded multi-provider scheduler
     -> strict schema validation
     -> manifests + review JSON + summary.json/.csv
     -> filled review forms in reviews-txt/
@@ -82,8 +85,14 @@ python3 -m pip install -r requirements.txt
    chmod 700 secrets
    install -m 600 /dev/null secrets/deepseek.key
    install -m 600 /dev/null secrets/gemini.key
+   install -m 600 /dev/null secrets/openai.key
+   install -m 600 /dev/null secrets/claude.key
+   install -m 600 /dev/null secrets/glm.key
    ${EDITOR:-vi} secrets/deepseek.key
    ${EDITOR:-vi} secrets/gemini.key
+   ${EDITOR:-vi} secrets/openai.key
+   ${EDITOR:-vi} secrets/claude.key
+   ${EDITOR:-vi} secrets/glm.key
    ```
 
 4. Validate the configuration without extracting or uploading the paper:
@@ -127,6 +136,108 @@ python3 -m pip install -r requirements.txt
 
 Only `run` can contact a provider. `validate`, `preflight`, `status`, and
 `export-text` are local-only.
+
+## Web interface
+
+The continuously running local web service supports drag-and-drop PDF upload,
+per-job provider settings, live status, and structured rendering of every
+generated `review.txt`. It uses the same preflight and review runner as the
+CLI, but it does not load a `review.toml` file. Registration is open and uses
+an email address plus password. Each account keeps its own enabled providers,
+model names, API keys, replicate counts, and concurrency limits, which are
+loaded automatically after sign-in. The **Account defaults** panel is always
+available: users can edit provider APIs and keys and select **Save account
+defaults** without choosing or uploading a PDF.
+
+Gemini, GPT, and Claude each have their own **Use Poixe relay** checkbox. The
+choice is stored independently for each provider; DeepSeek, GLM, and the
+DeepSeek Meta reviewer are never rerouted by these controls. Each eligible
+provider also keeps separate encrypted official and Poixe API keys, so changing
+routes does not overwrite the other credential or the configured official API
+endpoint. Poixe requests use its documented native protocols: [Google Gemini
+Content](https://docs.poixe.com/cn/api-reference/text-api/google-gemini-content/overview),
+[OpenAI Responses](https://docs.poixe.com/cn/api-reference/text-api/openai-responses/overview),
+and [Anthropic Messages](https://docs.poixe.com/cn/api-reference/text-api/anthropic-messages/overview).
+The default relay is Poixe's recommended `https://api.poixe.com` interface;
+Poixe documents a 120-second CDN timeout for that interface in its [base URL
+guide](https://docs.poixe.com/cn/api-reference/introduction/base-url).
+
+After the individual reviews finish, the web results page displays a compact
+HotCRP-style score matrix: each reviewer has a column, each scoring field has a
+row, and the final columns show the mean and the complete score distribution.
+These statistics are always computed locally from schema-valid `review.json`
+files. Users can optionally enable the **DeepSeek Meta reviewer** in account
+defaults. When enabled, the service uses that account's DeepSeek model,
+endpoint, and encrypted API key to synthesize the reviews into an overall
+summary, consensus, disagreements, recommendation, and confidence statement.
+The external Meta call occurs only after the user enables it and confirms the
+third-party upload consent for the job.
+
+The numeric score colors and compact stacked distribution chart are adapted
+from HotCRP's default [`sv1`–`sv9` score palette](https://github.com/kohler/hotcrp/blob/ce8eea0b8c51d74bf395fe6f644b62d12067cd2d/stylesheets/style.css#L5385-L5416)
+and [`scorechart1_s1` renderer](https://github.com/kohler/hotcrp/blob/ce8eea0b8c51d74bf395fe6f644b62d12067cd2d/scripts/script.js#L15314-L15408).
+Exact numeric values remain visible, and each chart has an accessible label
+with exact bucket counts, so color is not the only encoding. See
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for attribution.
+
+When a job has produced review text, the results page exposes **Download all
+reviews (.zip)**. The authenticated endpoint is
+`GET /api/jobs/<job-id>/reviews.zip`; it includes every complete `.txt` file in
+that job's `reviews-txt/` directory and no logs, configuration, or server paths.
+A completed Meta review can be downloaded separately from the authenticated
+`GET /api/jobs/<job-id>/meta-review.txt` endpoint.
+
+Start it on the default local port (`8000`):
+
+```bash
+python3 scripts/run_review_web.py
+```
+
+Or choose a port explicitly:
+
+```bash
+python3 scripts/run_review_web.py \
+  --port 4173
+```
+
+Then open `http://127.0.0.1:4173`. Uploaded PDFs, generated per-job
+configurations, logs, and review artifacts are stored under the ignored
+`.web/jobs/<user-id>/` directory with private filesystem permissions. Account
+records and defaults are stored in `.web/accounts.sqlite3`. Passwords use
+salted scrypt hashes. Saved API keys use AES-GCM encryption with a per-user key
+that is itself encrypted by a password-derived key; API responses expose only
+whether each official or Poixe key exists. During a review, only the key for
+the route selected on that provider is copied to a private per-job temporary
+file, is never written into generated TOML, and is deleted
+when the job ends. If DeepSeek is used only as the Meta reviewer, its key has
+the same temporary-file lifecycle.
+
+Browser sessions use an HttpOnly, SameSite cookie and expire after seven days;
+sessions are intentionally cleared when the service restarts, so users sign in
+again while their account defaults remain available. The service remains
+available for subsequent uploads until it is stopped. It binds to `127.0.0.1`
+by default. If you expose it on another interface, place it behind an HTTPS
+reverse proxy; the built-in server does not terminate TLS or send a `Secure`
+cookie over its default plain-HTTP connection.
+
+### Frontier reasoning defaults
+
+The web form and example configuration use the following quality-first
+defaults (verified on 2026-07-22). Model names remain editable in the browser
+so a deployment can pin a different model when needed.
+
+| Provider | Default model | Reasoning configuration |
+|---|---|---|
+| OpenAI GPT | `gpt-5.6-sol` | Responses API, `effort=max`, `mode=pro`, storage disabled |
+| Claude | `claude-fable-5` | Messages API, adaptive thinking, `effort=max` |
+| GLM | `glm-5.2` | Chat Completions, thinking enabled, `reasoning_effort=max` |
+
+These defaults follow the official [OpenAI model guidance](https://developers.openai.com/api/docs/guides/latest-model),
+[Claude release notes](https://platform.claude.com/docs/en/release-notes/overview)
+and [adaptive-thinking guide](https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking),
+and the [GLM-5.2 migration guide](https://docs.z.ai/guides/overview/migrate-to-glm-new).
+The three provider tables are optional in existing TOML files, so older
+DeepSeek/Gemini-only configurations continue to validate unchanged.
 
 ## Configuration
 

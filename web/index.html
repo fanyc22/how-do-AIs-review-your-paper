@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Paper Review</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="/">Paper Review</a>
+        <div class="topbar-actions">
+          <div class="config-state" id="configState" aria-live="polite">
+            <span class="status-dot is-muted" aria-hidden="true"></span>
+            Sign in required
+          </div>
+          <div class="account-controls" id="accountControls" hidden>
+            <span id="accountEmail"></span>
+            <button class="text-button" id="logoutButton" type="button">Sign out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <section class="auth-view" id="authView">
+        <div class="auth-panel panel">
+          <nav class="auth-tabs" aria-label="Account access">
+            <button class="active" id="showLoginButton" type="button">Sign in</button>
+            <button id="showRegisterButton" type="button">Create account</button>
+          </nav>
+
+          <form class="auth-form" id="loginForm">
+            <h1>Sign in</h1>
+            <label class="field">
+              <span>Email address</span>
+              <input id="loginEmail" type="email" maxlength="254" autocomplete="email" required>
+            </label>
+            <label class="field">
+              <span>Password</span>
+              <input id="loginPassword" type="password" maxlength="256" autocomplete="current-password" required>
+            </label>
+            <button class="primary-button" type="submit"><span>Sign in</span></button>
+          </form>
+
+          <form class="auth-form" id="registerForm" hidden>
+            <h1>Create account</h1>
+            <label class="field">
+              <span>Email address</span>
+              <input id="registerEmail" type="email" maxlength="254" autocomplete="email" required>
+            </label>
+            <label class="field">
+              <span>Password</span>
+              <input id="registerPassword" type="password" minlength="10" maxlength="256" autocomplete="new-password" required>
+              <small>Use at least 10 characters.</small>
+            </label>
+            <label class="field">
+              <span>Confirm password</span>
+              <input id="registerPasswordConfirm" type="password" minlength="10" maxlength="256" autocomplete="new-password" required>
+            </label>
+            <button class="primary-button" type="submit"><span>Create account</span></button>
+          </form>
+
+          <p class="form-error auth-error" id="authError" role="alert" hidden></p>
+        </div>
+      </section>
+
+      <section class="upload-view" id="uploadView" hidden>
+        <header class="page-heading">
+          <h1>New review</h1>
+          <p id="configChips">Loading account defaults…</p>
+        </header>
+
+        <div class="panel upload-panel">
+          <div class="panel-heading">
+            <h2>Paper PDF</h2>
+            <span>Required</span>
+          </div>
+          <div class="panel-body">
+            <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose or drop a PDF file">
+              <input id="fileInput" type="file" accept="application/pdf,.pdf" hidden>
+              <div class="dropzone-copy">
+                <strong id="dropTitle">Choose or drop a PDF file</strong>
+                <span id="dropHint">One PDF per review job</span>
+              </div>
+              <button class="secondary-button" id="browseButton" type="button">Choose file</button>
+            </div>
+
+            <div class="selected-file" id="selectedFile" hidden>
+              <span class="file-type">PDF</span>
+              <div class="file-copy">
+                <strong id="fileName"></strong>
+                <span id="fileSize"></span>
+              </div>
+              <button class="icon-button" id="removeFile" type="button" aria-label="Remove file">Remove</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel job-options" id="jobOptions">
+          <div class="panel-heading">
+            <h2>Account defaults</h2>
+            <span>Used for new review jobs</span>
+          </div>
+          <div class="panel-body">
+            <div class="providers-grid">
+              <section class="provider-card" data-provider="deepseek">
+                <label class="provider-toggle">
+                  <span>
+                    <strong>DeepSeek</strong>
+                    <small>Chat Completions</small>
+                  </span>
+                  <input id="deepseekEnabled" type="checkbox">
+                  <i aria-hidden="true"></i>
+                </label>
+                <div class="provider-fields">
+                  <label class="field">
+                    <span>Model</span>
+                    <input id="deepseekModel" type="text" autocomplete="off">
+                  </label>
+                  <label class="field">
+                    <span>API key</span>
+                    <input id="deepseekApiKey" type="password" autocomplete="new-password">
+                  </label>
+                  <label class="field compact-field">
+                    <span>Review count</span>
+                    <input id="deepseekReplicates" type="number" min="1" step="1">
+                  </label>
+                  <details class="advanced-settings">
+                    <summary>Advanced settings</summary>
+                    <div class="advanced-grid">
+                      <label class="field wide">
+                        <span>API endpoint</span>
+                        <input id="deepseekApiUrl" type="url" autocomplete="off">
+                      </label>
+                      <label class="field compact-field">
+                        <span>Concurrency</span>
+                        <input id="deepseekConcurrency" type="number" min="1" step="1">
+                      </label>
+                    </div>
+                  </details>
+                </div>
+              </section>
+
+              <section class="provider-card" data-provider="gemini">
+                <label class="provider-toggle">
+                  <span>
+                    <strong>Gemini</strong>
+                    <small>Interactions API</small>
+                  </span>
+                  <input id="geminiEnabled" type="checkbox">
+                  <i aria-hidden="true"></i>
+                </label>
+                <div class="provider-fields">
+                  <label class="provider-relay-toggle">
+                    <input id="geminiUsePoixe" type="checkbox">
+                    <span>
+                      <strong>Use Poixe relay</strong>
+                      <small>Route Gemini requests through api.poixe.com.</small>
+                    </span>
+                  </label>
+                  <label class="field">
+                    <span>Model</span>
+                    <input id="geminiModel" type="text" autocomplete="off">
+                  </label>
+                  <label class="field" id="geminiOfficialApiKeyField">
+                    <span>Official API key</span>
+                    <input id="geminiApiKey" type="password" autocomplete="new-password">
+                  </label>
+                  <label class="field" id="geminiPoixeApiKeyField" hidden>
+                    <span>Poixe API key</span>
+                    <input id="geminiPoixeApiKey" type="password" autocomplete="new-password">
+                  </label>
+                  <label class="field compact-field">
+                    <span>Review count</span>
+                    <input id="geminiReplicates" type="number" min="1" step="1">
+                  </label>
+                  <details class="advanced-settings">
+                    <summary>Advanced settings</summary>
+                    <div class="advanced-grid">
+                      <label class="field wide">
+                        <span>API endpoint</span>
+                        <input id="geminiApiUrl" type="url" autocomplete="off" aria-describedby="geminiPoixeRouteHint">
+                        <small class="api-route-hint" id="geminiPoixeRouteHint" hidden>Requests route through api.poixe.com while the relay is enabled.</small>
+                      </label>
+                      <label class="field compact-field">
+                        <span>Concurrency</span>
+                        <input id="geminiConcurrency" type="number" min="1" step="1">
+                      </label>
+                    </div>
+                  </details>
+                </div>
+              </section>
+
+              <section class="provider-card" data-provider="openai">
+                <label class="provider-toggle">
+                  <span>
+                    <strong>GPT</strong>
+                    <small>Responses API · Maximum reasoning</small>
+                  </span>
+                  <input id="openaiEnabled" type="checkbox">
+                  <i aria-hidden="true"></i>
+                </label>
+                <div class="provider-fields">
+                  <label class="provider-relay-toggle">
+                    <input id="openaiUsePoixe" type="checkbox">
+                    <span>
+                      <strong>Use Poixe relay</strong>
+                      <small>Route GPT requests through api.poixe.com.</small>
+                    </span>
+                  </label>
+                  <label class="field">
+                    <span>Model</span>
+                    <input id="openaiModel" type="text" autocomplete="off">
+                  </label>
+                  <label class="field" id="openaiOfficialApiKeyField">
+                    <span>Official API key</span>
+                    <input id="openaiApiKey" type="password" autocomplete="new-password">
+                  </label>
+                  <label class="field" id="openaiPoixeApiKeyField" hidden>
+                    <span>Poixe API key</span>
+                    <input id="openaiPoixeApiKey" type="password" autocomplete="new-password">
+                  </label>
+                  <label class="field compact-field">
+                    <span>Review count</span>
+                    <input id="openaiReplicates" type="number" min="1" step="1">
+                  </label>
+                  <details class="advanced-settings">
+                    <summary>Advanced settings</summary>
+                    <div class="advanced-grid">
+                      <label class="field wide">
+                        <span>API endpoint</span>
+                        <input id="openaiApiUrl" type="url" autocomplete="off" aria-describedby="openaiPoixeRouteHint">
+                        <small class="api-route-hint" id="openaiPoixeRouteHint" hidden>Requests route through api.poixe.com while the relay is enabled.</small>
+                      </label>
+                      <label class="field compact-field">
+                        <span>Concurrency</span>
+                        <input id="openaiConcurrency" type="number" min="1" step="1">
+                      </label>
+                    </div>
+                  </details>
+                </div>
+              </section>
+
+              <section class="provider-card" data-provider="claude">
+                <label class="provider-toggle">
+                  <span>
+                    <strong>Claude</strong>
+                    <small>Messages API · Maximum thinking effort</small>
+                  </span>
+                  <input id="claudeEnabled" type="checkbox">
+                  <i aria-hidden="true"></i>
+                </label>
+                <div class="provider-fields">
+                  <label class="provider-relay-toggle">
+                    <input id="claudeUsePoixe" type="checkbox">
+                    <span>
+                      <strong>Use Poixe relay</strong>
+                      <small>Route Claude requests through api.poixe.com.</small>
+                    </span>
+                  </label>
+                  <label class="field">
+                    <span>Model</span>
+                    <input id="claudeModel" type="text" autocomplete="off">
+                  </label>
+                  <label class="field" id="claudeOfficialApiKeyField">
+                    <span>Official API key</span>
+                    <input id="claudeApiKey" type="password" autocomplete="new-password">
+                  </label>
+                  <label class="field" id="claudePoixeApiKeyField" hidden>
+                    <span>Poixe API key</span>
+                    <input id="claudePoixeApiKey" type="password" autocomplete="new-password">
+                  </label>
+                  <label class="field compact-field">
+                    <span>Review count</span>
+                    <input id="claudeReplicates" type="number" min="1" step="1">
+                  </label>
+                  <details class="advanced-settings">
+                    <summary>Advanced settings</summary>
+                    <div class="advanced-grid">
+                      <label class="field wide">
+                        <span>API endpoint</span>
+                        <input id="claudeApiUrl" type="url" autocomplete="off" aria-describedby="claudePoixeRouteHint">
+                        <small class="api-route-hint" id="claudePoixeRouteHint" hidden>Requests route through api.poixe.com while the relay is enabled.</small>
+                      </label>
+                      <label class="field compact-field">
+                        <span>Concurrency</span>
+                        <input id="claudeConcurrency" type="number" min="1" step="1">
+                      </label>
+                    </div>
+                  </details>
+                </div>
+              </section>
+
+              <section class="provider-card" data-provider="glm">
+                <label class="provider-toggle">
+                  <span>
+                    <strong>GLM</strong>
+                    <small>Chat Completions · Maximum reasoning</small>
+                  </span>
+                  <input id="glmEnabled" type="checkbox">
+                  <i aria-hidden="true"></i>
+                </label>
+                <div class="provider-fields">
+                  <label class="field">
+                    <span>Model</span>
+                    <input id="glmModel" type="text" autocomplete="off">
+                  </label>
+                  <label class="field">
+                    <span>API key</span>
+                    <input id="glmApiKey" type="password" autocomplete="new-password">
+                  </label>
+                  <label class="field compact-field">
+                    <span>Review count</span>
+                    <input id="glmReplicates" type="number" min="1" step="1">
+                  </label>
+                  <details class="advanced-settings">
+                    <summary>Advanced settings</summary>
+                    <div class="advanced-grid">
+                      <label class="field wide">
+                        <span>API endpoint</span>
+                        <input id="glmApiUrl" type="url" autocomplete="off">
+                      </label>
+                      <label class="field compact-field">
+                        <span>Concurrency</span>
+                        <input id="glmConcurrency" type="number" min="1" step="1">
+                      </label>
+                    </div>
+                  </details>
+                </div>
+              </section>
+            </div>
+
+            <div class="run-settings">
+              <label class="field compact-field global-concurrency">
+                <span>Global concurrency</span>
+                <input id="globalConcurrency" type="number" min="1" step="1">
+              </label>
+              <label class="meta-toggle">
+                <input id="metaReviewerEnabled" type="checkbox">
+                <span>
+                  <strong>DeepSeek Meta reviewer</strong>
+                  <small>Aggregate scores and synthesize all reviews after generation. Uses the DeepSeek model, endpoint, and API key above.</small>
+                </span>
+              </label>
+              <p class="secret-note">Saved API keys are encrypted with a key derived from your password.</p>
+            </div>
+            <div class="defaults-actions">
+              <button class="secondary-button" id="saveDefaultsButton" type="button" disabled><span>Save account defaults</span></button>
+              <p id="defaultsStatus" role="status" aria-live="polite">Edit these fields at any time; no PDF is required.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="submission-controls" id="submissionControls">
+          <label class="consent" id="consentRow" hidden>
+            <input type="checkbox" id="consentInput">
+            <span>I am authorized to submit this paper and agree to send its extracted text to the selected third-party providers.</span>
+          </label>
+          <label class="consent save-defaults" id="saveDefaultsRow" hidden>
+            <input type="checkbox" id="saveDefaultsInput" checked>
+            <span>Also save these settings and API keys when this review starts.</span>
+          </label>
+          <p class="form-error" id="formError" role="alert" hidden></p>
+          <div class="form-actions">
+            <button class="primary-button" id="submitButton" type="button" disabled><span>Start review</span></button>
+            <p class="privacy-note">PDFs and review artifacts remain in this server's private job directory.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="workspace" id="workspace" hidden>
+        <header class="paper-header">
+          <div class="paper-header-main">
+            <button class="back-button" id="newReviewButton" type="button">← New review</button>
+            <div class="job-file">
+              <small>Paper</small>
+              <strong id="jobFilename"></strong>
+            </div>
+          </div>
+          <div class="job-summary" id="jobSummary"></div>
+        </header>
+
+        <div class="workspace-layout">
+          <aside class="job-sidebar">
+            <h2>Job status</h2>
+            <ol class="progress-list" id="progressList">
+              <li data-stage="uploaded"><span>1</span><div><strong>Upload complete</strong><small>PDF stored privately</small></div></li>
+              <li data-stage="preflight"><span>2</span><div><strong>Input preflight</strong><small>Parse and hash inputs</small></div></li>
+              <li data-stage="running"><span>3</span><div><strong>Model review</strong><small>Call selected providers</small></div></li>
+              <li data-stage="complete"><span>4</span><div><strong>Score summary</strong><small>Compare reviews and run Meta review</small></div></li>
+            </ol>
+          </aside>
+
+          <div class="review-area">
+            <div class="review-header">
+              <div>
+                <h1 id="reviewHeading">Review in progress</h1>
+                <p id="reviewStatus" aria-live="polite">Preparing the job…</p>
+              </div>
+              <div class="review-actions">
+                <a class="download-button" id="downloadReviewsButton" href="#" hidden>Download all reviews (.zip)</a>
+                <div class="review-count" id="reviewCount" hidden></div>
+              </div>
+            </div>
+
+            <div class="error-card" id="jobError" hidden>
+              <strong>The job did not complete</strong>
+              <pre id="jobErrorText"></pre>
+            </div>
+
+            <div class="loading-state" id="loadingState">
+              <strong>Waiting for review results</strong>
+              <p>This page updates automatically.</p>
+            </div>
+
+            <section class="meta-review-panel" id="metaReviewPanel" hidden>
+              <div class="meta-review-header">
+                <div>
+                  <h2>Reviewer score summary</h2>
+                  <p id="metaReviewStatus"></p>
+                </div>
+                <a class="download-button" id="downloadMetaReviewButton" href="#" hidden>Download Meta review (.txt)</a>
+              </div>
+              <div class="score-matrix-wrap" id="scoreMatrix"></div>
+              <article class="meta-summary" id="metaSummary" hidden></article>
+              <div class="meta-error" id="metaReviewError" hidden></div>
+            </section>
+
+            <div class="review-browser" id="reviewBrowser" hidden>
+              <nav class="review-tabs" id="reviewTabs" aria-label="Review files"></nav>
+              <article class="review-document" id="reviewDocument"></article>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>AI-generated reviews are for paper self-assessment.</footer>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

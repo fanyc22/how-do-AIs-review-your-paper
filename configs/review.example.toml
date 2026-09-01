@@ -79,3 +79,49 @@ max_output_tokens = 32768
 thinking_level = "high"
 thinking_summaries = "none"
 store = false
+
+[providers.openai]
+enabled = false
+adapter = "openai_responses"
+api_url = "https://api.openai.com/v1/responses"
+model = "gpt-5.6-sol"
+api_key_file = "secrets/openai.key"
+replicates = 5
+concurrency = 2
+output_subdir = "openai"
+max_output_tokens = 65536
+
+[providers.openai.request]
+reasoning_effort = "max"
+reasoning_mode = "pro"
+store = false
+
+[providers.claude]
+enabled = false
+adapter = "claude_messages"
+api_url = "https://api.anthropic.com/v1/messages"
+model = "claude-fable-5"
+api_key_file = "secrets/claude.key"
+replicates = 5
+concurrency = 2
+output_subdir = "claude"
+max_output_tokens = 65536
+
+[providers.claude.request]
+thinking_type = "adaptive"
+effort = "max"
+
+[providers.glm]
+enabled = false
+adapter = "glm_chat_completions"
+api_url = "https://api.z.ai/api/paas/v4/chat/completions"
+model = "glm-5.2"
+api_key_file = "secrets/glm.key"
+replicates = 5
+concurrency = 2
+output_subdir = "glm"
+max_output_tokens = 65536
+
+[providers.glm.request]
+thinking = true
+reasoning_effort = "max"
